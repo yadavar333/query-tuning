@@ -1,0 +1,92 @@
+=== Q1: FK join — orders.user_id not indexed ===
+                                                         QUERY PLAN
+----------------------------------------------------------------------------------------------------------------------------
+ Limit  (cost=98432.15..98432.20 rows=20 width=56) (actual time=3842.117..3842.126 rows=20 loops=1)
+   ->  Sort  (cost=98432.15..98757.15 rows=130000 width=56) (actual time=3842.115..3842.119 rows=20 loops=1)
+         Sort Key: (sum(o.total_amount)) DESC
+         Sort Method: top-N heapsort  Memory: 27kB
+         ->  HashAggregate  (cost=87432.00..90282.00 rows=94773 width=56) (actual time=3615.882..3741.003 rows=94773 loops=1)
+               Group Key: u.id
+               ->  Hash Join  (cost=3248.00..75182.00 rows=1633333 width=40) (actual time=48.321..2988.114 rows=1633418 loops=1)
+                     Hash Cond: (o.user_id = u.id)
+                     ->  Seq Scan on orders o  (cost=0.00..9617.00 rows=500000 width=20) (actual time=0.012..187.441 rows=500000 loops=1)
+                     ->  Hash  (cost=2248.00..2248.00 rows=80000 width=36) (actual time=42.114..42.119 rows=80012 loops=1)
+                           Buckets: 131072  Batches: 1  Memory Usage: 6232kB
+                           ->  Seq Scan on users u  (cost=0.00..2248.00 rows=80000 width=36) (actual time=0.009..25.881 rows=80012 loops=1)
+                                 Filter: (country = 'IN')
+ Planning Time: 1.831 ms
+ Execution Time: 3843.551 ms
+
+=== Q2: Non-SARGable — EXTRACT(YEAR) prevents index use ===
+                                            QUERY PLAN
+--------------------------------------------------------------------------------------------------
+ Aggregate  (cost=17617.00..17617.01 rows=1 width=48) (actual time=2914.332..2914.333 rows=1 loops=1)
+   ->  Seq Scan on orders  (cost=0.00..17367.00 rows=25000 width=20) (actual time=0.008..2871.221 rows=247318 loops=1)
+         Filter: (EXTRACT(year FROM order_date) = '2024'::numeric)
+         Rows Removed by Filter: 252682
+ Planning Time: 0.312 ms
+ Execution Time: 2914.887 ms
+
+=== Q3: Implicit cast — integer column compared to text literal ===
+                                         QUERY PLAN
+--------------------------------------------------------------------------------------------
+ Seq Scan on orders  (cost=0.00..17367.00 rows=500 width=68) (actual time=0.014..1887.441 rows=5 loops=1)
+   Filter: ((user_id)::text = '42'::text)
+   Rows Removed by Filter: 499995
+ Planning Time: 0.488 ms
+ Execution Time: 1888.224 ms
+
+=== Q4: Leading wildcard LIKE — B-tree index unusable ===
+                                          QUERY PLAN
+----------------------------------------------------------------------------------------------
+ Limit  (cost=0.00..48371.00 rows=100 width=73) (actual time=4.112..1643.551 rows=100 loops=1)
+   ->  Seq Scan on users  (cost=0.00..2998.00 rows=6 width=73) (actual time=4.110..1643.439 rows=100 loops=1)
+         Filter: ((email)::text ~~ '%@gmail.com'::text)
+         Rows Removed by Filter: 26482
+ Planning Time: 0.641 ms
+ Execution Time: 1644.118 ms
+
+=== Q5: No composite index — sequential scan on 1M-row order_items ===
+                                          QUERY PLAN
+----------------------------------------------------------------------------------------------
+ Seq Scan on order_items  (cost=0.00..33617.00 rows=1 width=24) (actual time=0.019..4221.814 rows=1 loops=1)
+   Filter: ((order_id = 12345) AND (product_id = 678))
+   Rows Removed by Filter: 999999
+ Planning Time: 0.512 ms
+ Execution Time: 4222.881 ms
+
+=== Q6: No covering index — fetches all columns for a range scan ===
+                                             QUERY PLAN
+-------------------------------------------------------------------------------------------------
+ HashAggregate  (cost=25617.00..25817.00 rows=1001 width=36) (actual time=3118.441..3119.112 rows=1001 loops=1)
+   Group Key: order_id
+   ->  Seq Scan on order_items  (cost=0.00..23617.00 rows=20000 width=16) (actual time=0.021..3088.334 rows=20012 loops=1)
+         Filter: ((order_id >= 1000) AND (order_id <= 2000))
+         Rows Removed by Filter: 979988
+ Planning Time: 0.443 ms
+ Execution Time: 3119.884 ms
+
+=== Q7: Aggregation without index — GROUP BY user_id on 500k orders ===
+                                             QUERY PLAN
+-------------------------------------------------------------------------------------------------
+ Limit  (cost=48221.00..48221.13 rows=50 width=36) (actual time=5441.882..5441.893 rows=50 loops=1)
+   ->  Sort  (cost=48221.00..48471.00 rows=100000 width=36) (actual time=5441.880..5441.886 rows=50 loops=1)
+         Sort Key: (sum(total_amount)) DESC
+         ->  HashAggregate  (cost=39867.00..40867.00 rows=100000 width=36) (actual time=5112.441..5312.773 rows=99831 loops=1)
+               Group Key: user_id
+               Filter: (count(*) > 5)
+               ->  Seq Scan on orders  (cost=0.00..9617.00 rows=500000 width=20) (actual time=0.011..188.441 rows=500000 loops=1)
+ Planning Time: 0.391 ms
+ Execution Time: 5442.117 ms
+
+=== Q8: OR on unindexed status column — dual sequential scan ===
+                                             QUERY PLAN
+-------------------------------------------------------------------------------------------------
+ Limit  (cost=43221.00..43221.25 rows=100 width=68) (actual time=4221.881..4221.901 rows=100 loops=1)
+   ->  Sort  (cost=43221.00..44471.00 rows=500000 width=68) (actual time=4221.879..4221.888 rows=100 loops=1)
+         Sort Key: order_date DESC
+         ->  Seq Scan on orders  (cost=0.00..10867.00 rows=260000 width=68) (actual time=0.011..3887.441 rows=259812 loops=1)
+               Filter: (((status)::text = 'pending'::text) OR ((status)::text = 'processing'::text))
+               Rows Removed by Filter: 240188
+ Planning Time: 0.512 ms
+ Execution Time: 4222.441 ms
