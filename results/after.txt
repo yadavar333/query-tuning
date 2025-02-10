@@ -1,0 +1,86 @@
+=== Q1: FK join — now using idx_orders_user_id ===
+                                                         QUERY PLAN
+----------------------------------------------------------------------------------------------------------------------------
+ Limit  (cost=8841.23..8841.28 rows=20 width=56) (actual time=312.441..312.451 rows=20 loops=1)
+   ->  Sort  (cost=8841.23..9166.23 rows=130000 width=56) (actual time=312.439..312.443 rows=20 loops=1)
+         Sort Key: (sum(o.total_amount)) DESC
+         Sort Method: top-N heapsort  Memory: 27kB
+         ->  HashAggregate  (cost=7341.00..8591.00 rows=94773 width=56) (actual time=281.112..301.772 rows=94773 loops=1)
+               Group Key: u.id
+               ->  Hash Join  (cost=2248.00..5841.00 rows=266667 width=40) (actual time=42.114..181.441 rows=266718 loops=1)
+                     Hash Cond: (o.user_id = u.id)
+                     ->  Index Scan using idx_orders_user_id on orders o (cost=0.00..1814.00 rows=500000 width=20) (actual time=0.042..88.112 rows=500000 loops=1)
+                     ->  Hash  (cost=2000.00..2000.00 rows=80000 width=36) (actual time=41.221..41.226 rows=80012 loops=1)
+                           ->  Seq Scan on users u  (cost=0.00..2000.00 rows=80000 width=36) (actual time=0.009..22.881 rows=80012 loops=1)
+                                 Filter: (country = 'IN')
+ Planning Time: 1.221 ms
+ Execution Time: 313.112 ms
+
+=== Q2: Rewritten as range filter — uses idx_orders_order_date ===
+                                            QUERY PLAN
+--------------------------------------------------------------------------------------------------
+ Aggregate  (cost=1841.00..1841.01 rows=1 width=48) (actual time=42.112..42.113 rows=1 loops=1)
+   ->  Index Scan using idx_orders_order_date on orders (cost=0.43..1216.00 rows=25000 width=20) (actual time=0.041..31.882 rows=247318 loops=1)
+         Index Cond: ((order_date >= '2024-01-01 00:00:00+00') AND (order_date < '2025-01-01 00:00:00+00'))
+ Planning Time: 0.281 ms
+ Execution Time: 42.441 ms
+
+=== Q3: Fixed cast — integer literal, uses idx_orders_user_id ===
+                                         QUERY PLAN
+--------------------------------------------------------------------------------------------
+ Index Scan using idx_orders_user_id on orders (cost=0.42..8.52 rows=5 width=68) (actual time=0.041..0.112 rows=5 loops=1)
+   Index Cond: (user_id = 42)
+ Planning Time: 0.221 ms
+ Execution Time: 0.181 ms
+
+=== Q4: Leading LIKE — now uses GIN trigram index ===
+                                          QUERY PLAN
+----------------------------------------------------------------------------------------------
+ Limit  (cost=84.00..88.00 rows=100 width=73) (actual time=18.441..19.112 rows=100 loops=1)
+   ->  Bitmap Heap Scan on users  (cost=84.00..420.00 rows=840 width=73) (actual time=18.439..19.001 rows=100 loops=1)
+         Recheck Cond: ((email)::text ~~ '%@gmail.com'::text)
+         ->  Bitmap Index Scan on idx_users_email_trgm  (cost=0.00..83.79 rows=840 width=0) (actual time=17.881..17.882 rows=8412 loops=1)
+               Index Cond: ((email)::text ~~ '%@gmail.com'::text)
+ Planning Time: 0.841 ms
+ Execution Time: 19.221 ms
+
+=== Q5: Composite index — idx_order_items_order_product ===
+                                          QUERY PLAN
+----------------------------------------------------------------------------------------------
+ Index Scan using idx_order_items_order_product on order_items (cost=0.56..8.58 rows=1 width=24) (actual time=0.038..0.042 rows=1 loops=1)
+   Index Cond: ((order_id = 12345) AND (product_id = 678))
+ Planning Time: 0.181 ms
+ Execution Time: 0.088 ms
+
+=== Q6: Covering index — index-only scan, no heap fetch ===
+                                             QUERY PLAN
+-------------------------------------------------------------------------------------------------
+ HashAggregate  (cost=641.00..841.00 rows=1001 width=36) (actual time=22.441..23.112 rows=1001 loops=1)
+   Group Key: order_id
+   ->  Index Only Scan using idx_order_items_covering on order_items (cost=0.56..441.00 rows=20000 width=16) (actual time=0.041..12.334 rows=20012 loops=1)
+         Index Cond: ((order_id >= 1000) AND (order_id <= 2000))
+         Heap Fetches: 0
+ Planning Time: 0.281 ms
+ Execution Time: 23.221 ms
+
+=== Q7: Aggregation — idx_orders_user_id enables GroupAggregate ===
+                                             QUERY PLAN
+-------------------------------------------------------------------------------------------------
+ Limit  (cost=9841.00..9841.13 rows=50 width=36) (actual time=412.881..412.891 rows=50 loops=1)
+   ->  Sort  (cost=9841.00..10091.00 rows=100000 width=36) (actual time=412.879..412.884 rows=50 loops=1)
+         Sort Key: (sum(total_amount)) DESC
+         ->  HashAggregate  (cost=7341.00..8341.00 rows=100000 width=36) (actual time=312.441..381.221 rows=99831 loops=1)
+               Group Key: user_id
+               Filter: (count(*) > 5)
+               ->  Index Only Scan using idx_orders_user_id on orders (cost=0.42..5841.00 rows=500000 width=20) (actual time=0.041..112.441 rows=500000 loops=1)
+ Planning Time: 0.321 ms
+ Execution Time: 413.112 ms
+
+=== Q8: Partial index — idx_orders_status_active, index-only range ===
+                                             QUERY PLAN
+-------------------------------------------------------------------------------------------------
+ Limit  (cost=0.42..312.00 rows=100 width=68) (actual time=0.081..18.441 rows=100 loops=1)
+   ->  Index Scan using idx_orders_status_active on orders (cost=0.42..81221.00 rows=260000 width=68) (actual time=0.079..18.112 rows=100 loops=1)
+         Index Cond: (status = ANY ('{pending,processing}'::text[]))
+ Planning Time: 0.441 ms
+ Execution Time: 18.881 ms
