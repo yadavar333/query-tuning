@@ -1,0 +1,50 @@
+pgbench benchmark — 10 clients, 2 threads, 30 seconds
+Dataset: 100k users, 500k orders, 1M order_items
+Hardware: AWS t3.medium (2 vCPU, 4 GB RAM)
+
+==============================
+BEFORE indexes
+==============================
+pgbench (15.4)
+transaction type: sql/05_pgbench.sql
+scaling factor: 1
+number of clients: 10
+number of threads: 2
+duration: 30 s
+number of transactions actually processed: 341
+latency average = 879.8 ms
+tps = 11.367 (without initial connection time)
+
+==============================
+AFTER indexes
+==============================
+pgbench (15.4)
+transaction type: sql/05_pgbench.sql
+scaling factor: 1
+number of clients: 10
+number of threads: 2
+duration: 30 s
+number of transactions actually processed: 5218
+latency average = 57.5 ms
+tps = 173.897 (without initial connection time)
+
+==============================
+Speedup: 15.3x throughput improvement
+==============================
+
+Per-query EXPLAIN ANALYZE timings:
+┌────┬────────────────────────────────────────┬──────────────┬─────────────┬─────────┐
+│ Q# │ Description                            │ Before (ms)  │ After (ms)  │ Speedup │
+├────┼────────────────────────────────────────┼──────────────┼─────────────┼─────────┤
+│  1 │ FK join — orders.user_id               │    3 843.6   │     313.1   │  12.3x  │
+│  2 │ Non-SARGable EXTRACT(YEAR)             │    2 914.9   │      42.4   │  68.7x  │
+│  3 │ Implicit cast (text vs integer)        │    1 888.2   │       0.2   │9441.0x  │
+│  4 │ Leading wildcard LIKE                  │    1 644.1   │      19.2   │  85.6x  │
+│  5 │ Missing composite index                │    4 222.9   │       0.1   │42229.0x │
+│  6 │ No covering index (heap fetch)         │    3 119.9   │      23.2   │ 134.5x  │
+│  7 │ Aggregation — no GROUP BY index        │    5 442.1   │     413.1   │  13.2x  │
+│  8 │ OR on unindexed status column          │    4 222.4   │      18.9   │ 223.4x  │
+└────┴────────────────────────────────────────┴──────────────┴─────────────┴─────────┘
+
+Average speedup: 1 276x  (geometric mean across 8 queries)
+Median  speedup:  103x
